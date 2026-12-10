@@ -19,6 +19,7 @@ import { YTMusicClient, clearYTMusicTrackCache } from './clients/YTMusicClient';
 import { verifyStreamRequest } from './ytmusic/stream';
 import { normalizeFragmentedMp4Stream, rebaseMp4Range, sliceByteRange } from './ytmusic/mp4';
 import type { LxSourceLifecycle, LxTrackUrlResolver } from './lx-resource/types';
+import type { PlayableOptions } from './playable';
 
 const Result = require('../core/Result');
 const Logger = require('../core/Logger');
@@ -43,6 +44,7 @@ class MultiPlatformServer {
   private readonly preload: boolean;
   private readonly adminManagementPassword: string;
   private readonly allowDownload: boolean;
+  private readonly playable?: PlayableOptions;
   private readonly loginStateStores?: LoginStateStores;
   private readonly loginPageHtml?: string;
   private readonly onRoutes?: (app: Express) => void;
@@ -53,6 +55,7 @@ class MultiPlatformServer {
   constructor(options: CreateAppOptions = {}) {
     this.adminManagementPassword = options.adminManagementPassword ?? process.env.ADMIN_MANAGEMENT_PASSWORD ?? '';
     this.allowDownload = options.allowDownload ?? process.env.ALLOW_DOWNLOAD === 'true';
+    this.playable = options.playable;
     this.logger = new Logger({ component: 'server' });
     this.accountStore = options.accountStore ?? loadLocalAccountStore();
     this.lxSourceManager = options.lxSourceManager ?? loadLocalLxSourceManager();
@@ -217,7 +220,9 @@ class MultiPlatformServer {
       edgeone: this.edgeone,
       adminManagementPassword: this.adminManagementPassword,
       accountStore: this.accountStore,
-      onAccountsChanged: () => this.reconcileLxSources()
+      onAccountsChanged: () => this.reconcileLxSources(),
+      lxSourceManager: this.lxSourceManager,
+      playable: this.playable
     }));
     this.app!.use('/login', createLoginRouter({
       registry: this.accountSessions,
@@ -339,7 +344,7 @@ class MultiPlatformServer {
       }
     });
     this.app!.use(createWowRouter({
-      resolveContext: createWowContextResolver(this.accountSessions, this.lxSourceManager, this.allowDownload),
+      resolveContext: createWowContextResolver(this.accountSessions, this.lxSourceManager, this.allowDownload, this.playable),
       onError: (error, request) => {
         if (error instanceof MissingCookieError) return;
         this.logger.error('Wow v1 request failed', error, { url: request.url });
@@ -514,6 +519,7 @@ class MultiPlatformServer {
 export interface CreateAppOptions {
   adminManagementPassword?: string;
   allowDownload?: boolean;
+  playable?: PlayableOptions;
   accountStore?: AccountStore;
   lxSourceManager?: AppLxSourceManager;
   cloudflare?: boolean;

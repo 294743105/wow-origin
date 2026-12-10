@@ -4,6 +4,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { platformModules } from './generated/platform-modules.js';
 import { DurableObjectAccountStore } from './account-store';
 import { CloudflareLxSourceManager } from './lx-manager';
+import { DEFAULT_PLAYABLE_OPTIONS, type PlayableOptions } from '../src/playable';
 
 (globalThis as any).__wowPlatformModules__ = platformModules;
 
@@ -12,8 +13,30 @@ const ASSET_PATHS = new Set(['/', '/login', '/app.js', '/styles.css']);
 export interface Env {
   ADMIN_MANAGEMENT_PASSWORD?: string;
   ALLOW_DOWNLOAD?: string;
+  LX_PLAYABLE_ONLY?: string;
+  LX_PLAYABLE_PROBE?: string;
+  LX_PLAYABLE_MAX_CHECKS?: string;
+  LX_PLAYABLE_BUDGET_MS?: string;
+  LX_PLAYABLE_CONCURRENCY?: string;
   ORIGIN: DurableObjectNamespace<OriginDurableObject>;
   ASSETS: Fetcher;
+}
+
+function playableOptions(env: Env): PlayableOptions {
+  const number = (value: string | undefined, fallback: number, min: number, max: number): number => {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) && value !== undefined && value !== ''
+      ? Math.min(Math.max(Math.trunc(parsed), min), max)
+      : fallback;
+  };
+  return {
+    ...DEFAULT_PLAYABLE_OPTIONS,
+    enabled: String(env.LX_PLAYABLE_ONLY ?? 'true').toLowerCase() !== 'false',
+    probe: String(env.LX_PLAYABLE_PROBE ?? 'true').toLowerCase() !== 'false',
+    maxChecks: number(env.LX_PLAYABLE_MAX_CHECKS, DEFAULT_PLAYABLE_OPTIONS.maxChecks, 1, 500),
+    budgetMs: number(env.LX_PLAYABLE_BUDGET_MS, DEFAULT_PLAYABLE_OPTIONS.budgetMs, 1_000, 60_000),
+    concurrency: number(env.LX_PLAYABLE_CONCURRENCY, DEFAULT_PLAYABLE_OPTIONS.concurrency, 1, 20)
+  };
 }
 
 export class OriginDurableObject extends DurableObject<Env> {
@@ -29,6 +52,7 @@ export class OriginDurableObject extends DurableObject<Env> {
       this.app = await createApp({
         adminManagementPassword: env.ADMIN_MANAGEMENT_PASSWORD ?? '',
         allowDownload: env.ALLOW_DOWNLOAD === 'true',
+        playable: playableOptions(env),
         accountStore,
         lxSourceManager,
         cloudflare: true,

@@ -16,11 +16,13 @@ import {
 } from './config';
 import { LxSourceRuntime } from './runtime';
 import { getExactLxQuality } from './quality';
+import { probeAudioUrl } from './probe';
 import { diagnosticError, logLxResolution } from './diagnostics';
 import type {
   LxLogLevel,
   LxSourceCapabilities,
   LxSourceConfig,
+  LxResolveOptions,
   LxSourceLifecycle,
   LxTrackUrlResolver
 } from './types';
@@ -130,10 +132,10 @@ export class LxSourceManager implements LxTrackUrlResolver, LxSourceLifecycle {
     id: string,
     quality?: string,
     accountSources: readonly string[] = [],
-    options: { allowFallback?: boolean } = {}
+    options: LxResolveOptions = {}
   ): Promise<TrackUrl | undefined> {
     if (this.stopped) return undefined;
-    const deadline = Date.now() + SOURCE_CHAIN_TIMEOUT_MS;
+    const deadline = Date.now() + (options.chainTimeoutMs || SOURCE_CHAIN_TIMEOUT_MS);
     const selectedConfigs = new Map<string, LxSourceConfig>();
     createLxSourceConfigs(accountSources).forEach((config) => selectedConfigs.set(config.hash, config));
     this.globalConfigs.forEach((config) => selectedConfigs.set(config.hash, config));
@@ -161,17 +163,25 @@ export class LxSourceManager implements LxTrackUrlResolver, LxSourceLifecycle {
           const result = await source.runtime.invoke({
             source: lxPlatform,
             quality: lxQuality,
-            timeoutMs: Math.min(SOURCE_REQUEST_TIMEOUT_MS, candidateRemaining),
+            timeoutMs: Math.min(options.attemptTimeoutMs || SOURCE_REQUEST_TIMEOUT_MS, candidateRemaining),
             musicInfo: {
               id,
               songmid: id,
+              ...(options.musicInfo?.name ? { name: options.musicInfo.name } : {}),
+              ...(options.musicInfo?.singer ? { singer: options.musicInfo.singer } : {}),
+              ...(options.musicInfo?.albumName ? { albumName: options.musicInfo.albumName } : {}),
+              ...(options.musicInfo?.interval ? { interval: options.musicInfo.interval } : {}),
               ...(platform === 'kugou' ? { hash: id } : {}),
               ...(lxPlatform === 'tx' ? { strMediaMid: id } : {}),
               source: lxPlatform,
               types: capability.qualities.map((type) => ({ type, size: null }))
             }
           }, (responses) => { upstream = responses; });
-          const trackUrl = mapLxQualityToTrackUrl(validateAudioUrl(result), lxQuality, platform);
+          const audioUrl = validateAudioUrl(result);
+          if (!await probeAudioUrl(audioUrl, Math.min(4_000, Math.max(500, deadline - Date.now())))) {
+            throw new Error('LX source returned a non-audio URL');
+          }
+          const trackUrl = mapLxQualityToTrackUrl(audioUrl, lxQuality, platform);
           logLxResolution('info', '获取音频成功', { ...attempt, durationMs: Date.now() - startedAt });
           return trackUrl;
         } catch (error) {
@@ -182,6 +192,17 @@ export class LxSourceManager implements LxTrackUrlResolver, LxSourceLifecycle {
       }
     }
     return undefined;
+  }
+
+  supportsPlatform(platform: MusicPlatform): boolean {
+    for (const source of this.sources.values()) {
+      if (selectLxPlatform(platform, source.capabilities)) return true;
+    }
+    return false;
+  }
+
+  sourceNames(): string[] {
+    return [...this.sources.values()].map((source) => source.name || '未命名源');
   }
 
   async updateAll(): Promise<void> {

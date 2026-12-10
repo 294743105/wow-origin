@@ -42,10 +42,14 @@
 如需洛雪源，在部署页面的构建变量中设置：
 
 ```text
-CF_LX_SOURCE_URL=https://example.com/source.js
+CF_LX_SOURCE_URLS=https://example.com/source-a.js,https://example.com/source-b.js
 ```
 
-Cloudflare 版只支持一个全局洛雪源。脚本会在构建时下载并编译进 Worker；更新源后需要重新部署
+Cloudflare 版支持多条全局洛雪源组成换源链：脚本在构建时下载并编译进 Worker，
+播放时按顺序逐个尝试，单个源失败或超时自动换下一个（聚合音源会带上歌名/歌手同名换源）；
+单条源下载失败只跳过该条，不阻断部署。旧的单条变量 `CF_LX_SOURCE_URL` 仍兼容。
+更新源后需要重新部署。列表接口默认只保留确认可播放的歌曲（`LX_PLAYABLE_ONLY=true`，
+可设为 `false` 关闭；单次请求可用请求头 `x-playable-only: 0/1` 覆盖）。
 
 若要开启 Aduoer 离线下载，在 Worker 的运行时 Secret 中将 `ALLOW_DOWNLOAD` 设为 `true`。
 
@@ -182,7 +186,8 @@ Aduoer 中填写同一地址，并使用页面生成的 Token
 | `CORS_ALLOW_ORIGIN` | `*` | 允许访问的来源 |
 | `LX_SOURCE_URL` | 空 | Node、Docker、桌面版的主洛雪源 |
 | `LX_SOURCE_URL0`…`LX_SOURCE_URL9` | 空 | 备用洛雪源，按编号尝试 |
-| `CF_LX_SOURCE_URL` | 空 | Cloudflare 构建时使用的全局洛雪源 |
+| `CF_LX_SOURCE_URLS` | 空 | Cloudflare 构建时使用的洛雪源链（逗号分隔多条，自动换源） |
+| `CF_LX_SOURCE_URL` | 空 | Cloudflare 构建时使用的单条全局洛雪源（兼容旧配置） |
 | `EDGEONE_LX_SOURCE_URL` | 空 | EdgeOne 构建时使用的全局洛雪源（也兼容 `CF_LX_SOURCE_URL`） |
 | `EDGEONE_BLOB_STORE` | `wow-origin` | EdgeOne Blob store 名称 |
 | `EDGEONE_REQUIRE_BLOB` | `0` | 为 `1` 时 Blob 不可用直接失败，不回退本地文件 |

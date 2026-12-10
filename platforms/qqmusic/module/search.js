@@ -29,8 +29,18 @@ module.exports = async query => {
     log.warn(
       `[qqmusic-search] primary search failed, using legacy CGI: ${safeErrorMessage(error)}`
     )
-    return searchLegacy(query.keywords, mappedType, offset, limit, pageNum)
   }
+  // QQ 搜索接口对机房 IP 限流明显，legacy 接口重试一次成功率明显更高。
+  let lastError
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      return await searchLegacy(query.keywords, mappedType, offset, limit, pageNum)
+    } catch (error) {
+      lastError = error
+      if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 800 * (attempt + 1)))
+    }
+  }
+  throw lastError
 }
 
 async function searchPrimary(keywords, mappedType, offset, limit, pageNum) {
@@ -54,7 +64,7 @@ async function searchPrimary(keywords, mappedType, offset, limit, pageNum) {
   }
 
   const response = await axios.post(PRIMARY_SEARCH_URL, requestData, {
-    timeout: 10000,
+    timeout: 6000,
     headers: {
       'Content-Type': 'application/json',
       'User-Agent': USER_AGENT
@@ -83,7 +93,7 @@ async function searchPrimary(keywords, mappedType, offset, limit, pageNum) {
 async function searchLegacy(keywords, mappedType, offset, limit, pageNum) {
   if (mappedType === 3) {
     const response = await axios.get(LEGACY_PLAYLIST_SEARCH_URL, {
-      timeout: 10000,
+      timeout: 6000,
       params: {
         format: 'json',
         remoteplace: 'txt.yqq.playlist',
@@ -110,7 +120,7 @@ async function searchLegacy(keywords, mappedType, offset, limit, pageNum) {
   }
 
   const response = await axios.get(LEGACY_SEARCH_URL, {
-    timeout: 10000,
+    timeout: 6000,
     params: {
       format: 'json',
       n: limit,

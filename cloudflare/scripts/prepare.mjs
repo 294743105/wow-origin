@@ -8,7 +8,7 @@ const generatedDirectory = path.join(projectDirectory, 'cloudflare', 'generated'
 
 const [source, moduleCount] = await Promise.all([
   prepareLxSource({
-    sourceUrl: process.env.CF_LX_SOURCE_URL || '',
+    sourceUrls: process.env.CF_LX_SOURCE_URLS || process.env.CF_LX_SOURCE_URL || '',
     outputPath: path.join(generatedDirectory, 'lx-source.ts')
   }),
   preparePlatformModules({
@@ -17,5 +17,5 @@ const [source, moduleCount] = await Promise.all([
   })
 ]);
 
-console.log(`[cloudflare] 洛雪全局源: ${source.enabled ? `${source.name || '未命名源'} (${source.digest.slice(0, 12)})` : '未配置'}`);
+console.log(`[cloudflare] 洛雪源链 (${source.sources?.length || 0}): ${source.enabled ? source.sources.map((s) => `${s.name || '未命名源'} (${s.digest.slice(0, 12)})`).join(' -> ') : '未配置'}`);
 console.log(`[cloudflare] 平台模块: ${moduleCount}`);

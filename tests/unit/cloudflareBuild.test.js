@@ -69,7 +69,7 @@ describe('Cloudflare-only build pipeline', () => {
     expect(readme.indexOf('### Cloudflare Workers')).toBeLessThan(readme.indexOf('### Docker'))
     expect(readme.indexOf('### Docker')).toBeLessThan(readme.indexOf('### 桌面版'))
     expect(readme).not.toContain('CF_LX_SOURCE_SHA256')
-    expect(cloudflareVariables).toEqual(['CF_LX_SOURCE_URL='])
+    expect(cloudflareVariables).toEqual(['CF_LX_SOURCE_URLS=', 'CF_LX_SOURCE_URL='])
     expect(dockerEnv).toContain('PORT=3000')
     expect(dockerEnv).not.toContain('CF_LX_SOURCE_URL')
   })

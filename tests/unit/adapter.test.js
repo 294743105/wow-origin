@@ -134,7 +134,7 @@ describe('Wow adapter', () => {
     const events = []
     const callModule = jest.fn(async (route, { query }) => {
       events.push(`${route}:${query.level || ''}`)
-      if (route === 'song/detail') return { code: 200, songs: [{ id: 123, h: { size: 100 }, l: { size: 100 } }] }
+      if (route === 'song/detail') return { code: 200, songs: [{ id: 123, name: '测试歌曲', ar: [{ name: '测试歌手' }], h: { size: 100 }, l: { size: 100 } }] }
       if (route === 'song/music/detail') return { code: 200, data: {} }
       return { code: 200, body: { data: [{
         url: 'https://official.test/preview.mp3', level: query.level, freeTrialInfo: { start: 0, end: 30 }
@@ -149,12 +149,13 @@ describe('Wow adapter', () => {
     const adapter = createAdapter({ platform: 'netease', cookie, useLuoxue: true, favoriteTrackIds: new Set() }, lxResolver)
 
     await expect(adapter.getTrackUrl('123', 'exhigh')).resolves.toEqual(fullAudio)
-    expect(events).toEqual(['lx:exhigh', 'song/url/xeapi:exhigh', 'song/detail:', 'song/music/detail:', 'lx:standard'])
+    expect(events).toEqual(['lx:exhigh', 'song/detail:', 'song/music/detail:', 'lx:exhigh', 'song/url/xeapi:exhigh', 'song/detail:', 'song/music/detail:', 'lx:standard'])
     expect(lxResolver.resolveTrackUrl.mock.calls).toEqual([
       ['netease', '123', 'exhigh', [], { allowFallback: false }],
-      ['netease', '123', 'standard', [], { allowFallback: false }]
+      ['netease', '123', 'exhigh', [], { allowFallback: false, musicInfo: { name: '测试歌曲', singer: '测试歌手' } }],
+      ['netease', '123', 'standard', [], { allowFallback: false, musicInfo: { name: '测试歌曲', singer: '测试歌手' } }]
     ])
-    expect(callModule.mock.calls.filter(([route]) => route === 'song/detail')).toHaveLength(1)
+    expect(callModule.mock.calls.filter(([route]) => route === 'song/detail')).toHaveLength(2)
     expect(callModule.mock.calls.filter(([route]) => route === 'song/url/xeapi')).toHaveLength(1)
   })
 
@@ -219,7 +220,7 @@ describe('Wow adapter', () => {
     })
     const detailSpy = jest.spyOn(Client.prototype, 'getTrackDetail').mockImplementation(async () => {
       events.push('detail')
-      return { id: trackId, qualities: [{ key: 'master' }, { key: lower }, { key: 'standard' }] }
+      return { id: trackId, title: '测试歌曲', artists: [{ name: '测试歌手' }], qualities: [{ key: 'master' }, { key: lower }, { key: 'standard' }] }
     })
     const lxTrackUrl = { url: `https://audio.test/${lower}`, quality: lower, format: '', bitrate: null, size: 0 }
     const lxResolver = { resolveTrackUrl: jest.fn(async (_platform, _id, quality) => {
@@ -230,12 +231,13 @@ describe('Wow adapter', () => {
     const adapter = createAdapter({ platform, cookie: '', lxSource: accountSources, favoriteTrackIds: new Set() }, lxResolver)
 
     await expect(adapter.getTrackUrl(trackId, requested)).resolves.toEqual(lxTrackUrl)
-    expect(events).toEqual([`lx:${requested}`, `official:${requested}`, 'detail', `lx:${lower}`])
-    expect(detailSpy).toHaveBeenCalledTimes(1)
+    expect(events).toEqual([`lx:${requested}`, 'detail', `lx:${requested}`, `official:${requested}`, 'detail', `lx:${lower}`])
+    expect(detailSpy).toHaveBeenCalledTimes(2)
     expect(officialSpy).toHaveBeenCalledTimes(1)
     expect(lxResolver.resolveTrackUrl.mock.calls).toEqual([
       [platform, trackId, requested, accountSources, { allowFallback: false }],
-      [platform, trackId, lower, accountSources, { allowFallback: false }]
+      [platform, trackId, requested, accountSources, { allowFallback: false, musicInfo: { name: '测试歌曲', singer: '测试歌手' } }],
+      [platform, trackId, lower, accountSources, { allowFallback: false, musicInfo: { name: '测试歌曲', singer: '测试歌手' } }]
     ])
   })
 

@@ -5,7 +5,9 @@
   "compatibility_date": "2026-09-18",
   "compatibility_flags": ["nodejs_compat"],
   "vars": {
-    "NODE_ENV": "production"
+    "NODE_ENV": "production",
+    "LX_PLAYABLE_ONLY": "true",
+    "CF_LX_SOURCE_URLS": "https://anhe-player.loc.cc/sources/f600412fe0.js,https://raw.githubusercontent.com/szyshr199312/lx-source/main/xinglan/latest.js,https://raw.githubusercontent.com/pdone/lx-music-source/main/xinghai/latest.js,https://raw.githubusercontent.com/szyshr199312/lx-source/main/jiexiang/latest.js,https://raw.githubusercontent.com/szyshr199312/lx-source/main/qingliang/latest.js,https://mytv.jiuyou.eu.org/builtin/lx-default.js,https://raw.githubusercontent.com/pdone/lx-music-source/main/huibq/latest.js"
   },
   "build": {
     "command": "npm run cloudflare:prepare"

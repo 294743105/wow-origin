@@ -12,6 +12,7 @@ import { createStreamUrl } from './ytmusic/stream';
 import { hasValidAudioUrl } from './trackUrl';
 import { MissingCookieError } from './errors';
 import { diagnosticError, logLxResolution } from './lx-resource/diagnostics';
+import { PlayableChecker, applyPlayableMode, lookupTrackMusicInfo, trackMusicInfo, type PlayableOptions } from './playable';
 
 /** 根据私有平台账号创建符合公开 SDK 契约的 Adapter。 */
 export function createMusicClient(
@@ -36,7 +37,8 @@ export function createMusicClient(
 export function createAdapter(
   account: MusicAccountSession,
   lxTrackUrlResolver?: LxTrackUrlResolver,
-  streamOrigin?: string
+  streamOrigin?: string,
+  playable?: PlayableOptions
 ): QQClient | NeteaseClient | YTMusicClient | KugouClient {
   const client = createMusicClient(account.platform, account.cookie, account.favoriteTrackIds, account.favoriteArtistIds, account.favoriteAlbumIds, account.userPlaylistIds, account.deviceState, account);
   if (!account.cookie.trim()) {
@@ -75,11 +77,29 @@ export function createAdapter(
   if (client instanceof YTMusicClient || account.useLuoxue === false || !lxTrackUrlResolver) return client;
 
   const defaultGetTrackUrl = client.getTrackUrlForQuality.bind(client);
-  const getLxTrackUrl = async (id: string, quality?: string): Promise<TrackUrl | undefined> => {
-    if (account.platform === 'netease' && quality === 'jyeffect') return undefined;
-    if (account.platform === 'qq' && ['atmos2', 'atmos51', 'dolby'].includes(quality || '')) return undefined;
+  // 聚合音源靠歌名+歌手同名换源，只有 id 时可能失败。列表阶段已缓存元数据则直接带上；
+  // 否则先按 id 试源链，全部失败后再查一次歌曲详情带元数据重试，避免每首歌都先查详情。
+  const detailCache = new Map<string, ReturnType<typeof trackMusicInfo>>();
+  const loadMusicInfo = async (id: string) => {
+    const cached = lookupTrackMusicInfo(account.platform, id);
+    if (cached) return cached;
+    if (detailCache.has(id)) return detailCache.get(id);
+    let info: ReturnType<typeof trackMusicInfo>;
     try {
-      const lxTrackUrl = await lxTrackUrlResolver.resolveTrackUrl(account.platform, id, quality, account.lxSource || [], { allowFallback: false });
+      info = trackMusicInfo(await client.getTrackDetail(id));
+    } catch {
+      info = undefined;
+    }
+    if (detailCache.size >= 500) detailCache.delete(detailCache.keys().next().value as string);
+    detailCache.set(id, info);
+    return info;
+  };
+  const tryLx = async (id: string, quality: string | undefined, musicInfo: ReturnType<typeof trackMusicInfo>) => {
+    try {
+      const lxTrackUrl = await lxTrackUrlResolver.resolveTrackUrl(account.platform, id, quality, account.lxSource || [], {
+        allowFallback: false,
+        ...(musicInfo ? { musicInfo } : {})
+      });
       if (hasValidAudioUrl(lxTrackUrl)) return lxTrackUrl;
       if (lxTrackUrl) {
         logLxResolution('warn', '洛雪返回无效音频地址', { platform: account.platform, id, quality });
@@ -88,6 +108,16 @@ export function createAdapter(
       logLxResolution('warn', '洛雪解析异常', { platform: account.platform, id, quality, error: diagnosticError(error) });
     }
     return undefined;
+  };
+  const getLxTrackUrl = async (id: string, quality?: string): Promise<TrackUrl | undefined> => {
+    if (account.platform === 'netease' && quality === 'jyeffect') return undefined;
+    if (account.platform === 'qq' && ['atmos2', 'atmos51', 'dolby'].includes(quality || '')) return undefined;
+    const cached = lookupTrackMusicInfo(account.platform, id) || detailCache.get(id);
+    const first = await tryLx(id, quality, cached);
+    if (first || cached) return first;
+    const musicInfo = await loadMusicInfo(id);
+    if (!musicInfo) return undefined;
+    return tryLx(id, quality, musicInfo);
   };
 
   // 每个档位按账号的音频获取策略决定洛雪与官方的先后；降级统一由 client 按歌曲详情决定。
@@ -119,6 +149,10 @@ export function createAdapter(
       throw error;
     }
   };
+  if (playable?.enabled) {
+    const checker = new PlayableChecker(account.platform, lxTrackUrlResolver, playable);
+    if (checker.available) applyPlayableMode(client, checker, account.userPlaylistIds);
+  }
   return client;
 }
 
@@ -126,7 +160,8 @@ export function createAdapter(
 export function createWowContextResolver(
   registry: AccountSessionRegistry,
   lxTrackUrlResolver?: LxTrackUrlResolver,
-  allowDownload = false
+  allowDownload = false,
+  playable?: PlayableOptions
 ): ResolveWowContext {
   return async ({ authorization, request }) => {
     const token = extractAuthorizationToken(authorization);
@@ -139,7 +174,11 @@ export function createWowContextResolver(
     const protocol = forwardedProtocol === 'https' ? 'https' : request?.protocol === 'https' ? 'https' : 'http';
     const host = header('host');
     const origin = host && /^[a-zA-Z0-9.:-]+$/.test(host) ? `${protocol}://${host}` : undefined;
-    const adapter = createAdapter(account, lxTrackUrlResolver, origin);
+    const override = String(header('x-playable-only') ?? (request as any)?.query?.playable_only ?? '').trim().toLowerCase();
+    const playableForRequest = playable && override
+      ? { ...playable, enabled: ['1', 'true', 'on', 'yes'].includes(override) }
+      : playable;
+    const adapter = createAdapter(account, lxTrackUrlResolver, origin, playableForRequest);
     const needed = collectionStatusNeeded(request?.path || '');
     if (needed.artists && !account.favoriteArtistsLoaded) {
       try {

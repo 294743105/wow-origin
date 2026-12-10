@@ -9,6 +9,8 @@ import type { Request, Response, Router } from 'express';
 import express from 'express';
 import type { AccountSessionRegistry } from './accounts';
 import { qrCodeDataUrl } from './qr';
+import { DEFAULT_PLAYABLE_OPTIONS, PlayableChecker, type PlayableOptions, type PlayableResolver } from './playable';
+import type { MusicPlatform } from './types';
 
 const platformFactory = require('../platforms/PlatformFactory');
 
@@ -86,6 +88,8 @@ export function createDashboardRouter(options: {
   adminManagementPassword?: string;
   accountStore?: AccountStore;
   onAccountsChanged?: () => void;
+  lxSourceManager?: PlayableResolver & { sourceNames?: () => string[] };
+  playable?: PlayableOptions;
 } = {}): Router {
   const router = express.Router();
 
@@ -171,6 +175,52 @@ export function createDashboardRouter(options: {
       const { payload, addUrl } = createOriginAddPayload(host, token, name);
       const qrImage = qrCodeDataUrl(addUrl);
       res.json({ code: 200, data: { payload, addUrl, qrImage } });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // 管理员诊断：逐首确认洛雪源链能否拿到可播放地址（可带歌名/歌手走同名换源）。
+  router.get('/playable-check', authorize, async (req: Request, res: Response, next) => {
+    try {
+      const platform = String(req.query.platform || 'netease');
+      if (!['netease', 'qq', 'kugou'].includes(platform)) {
+        res.status(400).json({ code: 400, message: 'platform 只能是 netease / qq / kugou', data: null });
+        return;
+      }
+      const ids = String(req.query.ids || '').split(',').map((id) => id.trim()).filter(Boolean).slice(0, 20);
+      const resolver = options.lxSourceManager;
+      const checker = resolver && new PlayableChecker(platform as MusicPlatform, resolver, {
+        ...DEFAULT_PLAYABLE_OPTIONS, ...options.playable, enabled: true, maxChecks: 20
+      });
+      if (!checker || !checker.available) {
+        res.json({ code: 200, data: { sourceAvailable: false, sources: resolver?.sourceNames?.() || [], results: [] } });
+        return;
+      }
+      const musicInfo = req.query.name
+        ? { name: String(req.query.name), singer: String(req.query.singer || '') || undefined }
+        : undefined;
+      if (req.query.detail === '1') {
+        const results = [];
+        for (const id of ids) results.push(await checker.diagnose(id, musicInfo));
+        res.json({ code: 200, data: { sourceAvailable: true, sources: resolver?.sourceNames?.() || [], results } });
+        return;
+      }
+      const startedAt = Date.now();
+      const kept = new Set((await checker.filter(ids.map((id) => ({
+        id,
+        title: musicInfo?.name,
+        artists: musicInfo?.singer ? [{ name: musicInfo.singer }] : []
+      })))).map((item) => item.id));
+      res.json({
+        code: 200,
+        data: {
+          sourceAvailable: true,
+          sources: resolver?.sourceNames?.() || [],
+          elapsedMs: Date.now() - startedAt,
+          results: ids.map((id) => ({ id, playable: kept.has(id) }))
+        }
+      });
     } catch (error) {
       next(error);
     }
